@@ -13,6 +13,7 @@ A股自选股智能分析系统 - AI分析层
 import json
 import logging
 import math
+import re
 import time
 from dataclasses import dataclass
 from typing import Optional, Dict, Any, List, Tuple
@@ -45,8 +46,134 @@ from src.report_language import (
 )
 from src.schemas.report_schema import AnalysisReportSchema
 from src.market_context import get_market_role, get_market_guidelines
+from src.logging_config import is_sensitive_log_preview_enabled
 
 logger = logging.getLogger(__name__)
+
+_LLM_PREVIEW_MAX_CHARS = 240
+_LLM_AUTHORIZATION_SAFE_SCHEMES = {
+    "aws4-hmac-sha256",
+    "basic",
+    "bearer",
+    "digest",
+    "dpop",
+    "hoba",
+    "mutual",
+    "negotiate",
+    "ntlm",
+    "pop",
+    "signature",
+    "token",
+    "vapid",
+}
+_LLM_SENSITIVE_ASSIGNMENT_VALUE_PATTERN = (
+    r"[^\s]+(?:\s+(?!(?:[\w.-]+|\"[^\"]+\"|'[^']+')\s*[:=])\S+)*"
+)
+_LLM_SENSITIVE_FIELD_NAME_PATTERN = (
+    r"(?:api[_-]?keys?|token|secret|password|passwd|session[_-]?id|[\w.-]+(?:api[_-]?keys?|token|secret|password|passwd|session[_-]?id|[_-]key|(?-i:Keys?)))"
+)
+
+
+def _redact_authorization_preview_value(value: str) -> str:
+    parts = str(value or "").strip().split(None, 1)
+    if len(parts) == 2 and parts[0] and parts[0].lower() in _LLM_AUTHORIZATION_SAFE_SCHEMES:
+        return f"{parts[0]} [REDACTED]"
+    return "[REDACTED]"
+
+
+def _replace_quoted_authorization_preview(match) -> str:
+    return (
+        f"{match.group(1)}{match.group(2)}{match.group(1)}"
+        f"{match.group(3)}{match.group(4)}"
+        f"{_redact_authorization_preview_value(match.group('value'))}"
+        f"{match.group(4)}"
+    )
+
+
+def _replace_authorization_preview(match) -> str:
+    return f"{match.group(1)}={_redact_authorization_preview_value(match.group('value'))}"
+
+
+_LLM_RAW_LINE_SENSITIVE_PATTERNS = (
+    (
+        re.compile(r"(?im)\b(authorization)\s*[:=]\s*(?P<value>[^\n\r]*)"),
+        _replace_authorization_preview,
+    ),
+)
+
+
+_LLM_SENSITIVE_PATTERNS = (
+    (
+        re.compile(r'(?i)(["\'])(authorization)\1\s*([:=])\s*(["\'])(?P<value>(?:\\.|(?!\4).)*)\4'),
+        _replace_quoted_authorization_preview,
+    ),
+    (
+        re.compile(rf"(?i)\b(authorization)\s*[:=]\s*(?P<value>{_LLM_SENSITIVE_ASSIGNMENT_VALUE_PATTERN})"),
+        _replace_authorization_preview,
+    ),
+    (
+        re.compile(r'(?i)(["\'])(set-cookie|cookie)\1\s*([:=])\s*(["\'])(?:\\.|(?!\4).)*\4'),
+        r"\1\2\1\3\4[REDACTED]\4",
+    ),
+    (
+        re.compile(r"(?i)\b(set-cookie|cookie)\s*[:=]\s*[^;\s]+(?:;[^\n\r]*)?"),
+        r"\1=[REDACTED]",
+    ),
+    (
+        re.compile(
+            rf'(?i)(["\'])({_LLM_SENSITIVE_FIELD_NAME_PATTERN})\1\s*:\s*(["\'])(?:\\.|(?!\3).)*\3'
+        ),
+        r"\1\2\1:\3[REDACTED]\3",
+    ),
+    (
+        re.compile(
+            rf"(?i)\b({_LLM_SENSITIVE_FIELD_NAME_PATTERN})\b\s*[:=]\s*(['\"])(?:\\.|(?!\2).)*\2"
+        ),
+        r"\1=\2[REDACTED]\2",
+    ),
+    (
+        re.compile(
+            rf"(?i)\b({_LLM_SENSITIVE_FIELD_NAME_PATTERN})\b\s*[:=]\s*(?!['\"])({_LLM_SENSITIVE_ASSIGNMENT_VALUE_PATTERN})"
+        ),
+        r"\1=[REDACTED]",
+    ),
+    (
+        re.compile(r"(?i)\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b"),
+        "[REDACTED_EMAIL]",
+    ),
+)
+
+
+def _should_log_llm_content_preview(config: Optional[Config] = None) -> bool:
+    """Allow LLM content preview only under explicit debug switches."""
+    if is_sensitive_log_preview_enabled():
+        return True
+    runtime_config = config if config is not None else get_config()
+    return bool(
+        getattr(runtime_config, "debug", False)
+        or str(getattr(runtime_config, "log_level", "INFO") or "INFO").upper() == "DEBUG"
+    )
+
+
+def _sanitize_llm_log_preview(content: str, max_chars: int = _LLM_PREVIEW_MAX_CHARS) -> str:
+    """Normalize, redact, and truncate preview text for logs."""
+    sanitized_raw = str(content or "")
+    for pattern, replacement in _LLM_RAW_LINE_SENSITIVE_PATTERNS:
+        sanitized_raw = pattern.sub(replacement, sanitized_raw)
+    normalized = re.sub(r"\s+", " ", sanitized_raw).strip()
+    if not normalized:
+        return "[empty]"
+    sanitized = normalized
+    for pattern, replacement in _LLM_SENSITIVE_PATTERNS:
+        sanitized = pattern.sub(replacement, sanitized)
+    if len(sanitized) <= max_chars:
+        return sanitized
+    return sanitized[:max_chars].rstrip() + "..."
+
+
+def _build_llm_log_preview(label: str, content: str, max_chars: int = _LLM_PREVIEW_MAX_CHARS) -> str:
+    """Build a safe one-line preview entry for debug logs."""
+    return f"[{label}] len={len(content or '')} preview={_sanitize_llm_log_preview(content, max_chars=max_chars)}"
 
 
 def check_content_integrity(result: "AnalysisResult") -> Tuple[bool, List[str]]:
@@ -1175,16 +1302,15 @@ class GeminiAnalyzer:
             prompt = self._format_prompt(context, name, news_context, report_language=report_language)
             
             config = self._get_runtime_config()
+            allow_content_preview = _should_log_llm_content_preview(config)
             model_name = config.litellm_model or "unknown"
             logger.info(f"========== AI 分析 {name}({code}) ==========")
             logger.info(f"[LLM配置] 模型: {model_name}")
             logger.info(f"[LLM配置] Prompt 长度: {len(prompt)} 字符")
             logger.info(f"[LLM配置] 是否包含新闻: {'是' if news_context else '否'}")
 
-            # 记录完整 prompt 到日志（INFO级别记录摘要，DEBUG记录完整）
-            prompt_preview = prompt[:500] + "..." if len(prompt) > 500 else prompt
-            logger.info(f"[LLM Prompt 预览]\n{prompt_preview}")
-            logger.debug(f"=== 完整 Prompt ({len(prompt)}字符) ===\n{prompt}\n=== End Prompt ===")
+            if allow_content_preview:
+                logger.debug(_build_llm_log_preview("LLM Prompt 调试预览", prompt))
 
             # 设置生成配置
             generation_config = {
@@ -1209,14 +1335,12 @@ class GeminiAnalyzer:
                 elapsed = time.time() - start_time
 
                 # 记录响应信息
+                actual_model_name = model_used or model_name
                 logger.info(
-                    f"[LLM返回] {model_name} 响应成功, 耗时 {elapsed:.2f}s, 响应长度 {len(response_text)} 字符"
+                    f"[LLM返回] {actual_model_name} 响应成功, 耗时 {elapsed:.2f}s, 响应长度 {len(response_text)} 字符"
                 )
-                response_preview = response_text[:300] + "..." if len(response_text) > 300 else response_text
-                logger.info(f"[LLM返回 预览]\n{response_preview}")
-                logger.debug(
-                    f"=== {model_name} 完整响应 ({len(response_text)}字符) ===\n{response_text}\n=== End Response ==="
-                )
+                if allow_content_preview:
+                    logger.debug(_build_llm_log_preview("LLM返回 调试预览", response_text))
 
                 # 解析响应
                 result = self._parse_response(response_text, code, name)

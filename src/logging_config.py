@@ -20,6 +20,18 @@ from typing import List, Optional
 
 LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(pathname)s:%(lineno)d | %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+_sensitive_log_preview_enabled = False
+
+
+def set_sensitive_log_preview_enabled(enabled: bool) -> None:
+    """Persist an explicit per-process override for sensitive LLM previews."""
+    global _sensitive_log_preview_enabled
+    _sensitive_log_preview_enabled = bool(enabled)
+
+
+def is_sensitive_log_preview_enabled() -> bool:
+    """Return whether an explicit per-process preview override is enabled."""
+    return _sensitive_log_preview_enabled
 
 
 class RelativePathFormatter(logging.Formatter):
@@ -76,6 +88,8 @@ def setup_logging(
         level = console_level
     else:
         level = logging.DEBUG if debug else logging.INFO
+    # Only an explicit process-level debug override should bypass runtime config checks.
+    set_sensitive_log_preview_enabled(debug)
 
     # 创建日志目录
     log_path = Path(log_dir)
