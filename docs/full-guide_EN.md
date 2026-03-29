@@ -70,6 +70,7 @@ Go to your forked repo → `Settings` → `Secrets and variables` → `Actions` 
 |------------|------|:----:|
 | `WECHAT_WEBHOOK_URL` | WeChat Work Webhook URL | Optional |
 | `FEISHU_WEBHOOK_URL` | Feishu Webhook URL | Optional |
+| `FEISHU_WEBHOOK_SIGNING_SECRET` | Feishu custom-bot signing secret (optional; required only when signature verification is enabled) | Optional |
 | `TELEGRAM_BOT_TOKEN` | Telegram Bot Token (get from @BotFather) | Optional |
 | `TELEGRAM_CHAT_ID` | Telegram Chat ID | Optional |
 | `TELEGRAM_MESSAGE_THREAD_ID` | Telegram Topic ID (for sending to topics) | Optional |
@@ -178,6 +179,7 @@ Default schedule: Every weekday at **18:00 (Beijing Time)** automatic execution.
 |--------|------|:----:|
 | `WECHAT_WEBHOOK_URL` | WeChat Work Bot Webhook URL | Optional |
 | `FEISHU_WEBHOOK_URL` | Feishu Bot Webhook URL | Optional |
+| `FEISHU_WEBHOOK_SIGNING_SECRET` | Feishu custom-bot signing secret (optional; separate from app secret) | Optional |
 | `TELEGRAM_BOT_TOKEN` | Telegram Bot Token | Optional |
 | `TELEGRAM_CHAT_ID` | Telegram Chat ID | Optional |
 | `TELEGRAM_MESSAGE_THREAD_ID` | Telegram Topic ID | Optional |
@@ -204,7 +206,7 @@ Default schedule: Every weekday at **18:00 (Beijing Time)** automatic execution.
 | Variable | Description | Required |
 |--------|------|:----:|
 | `FEISHU_APP_ID` | Feishu App ID | Optional |
-| `FEISHU_APP_SECRET` | Feishu App Secret | Optional |
+| `FEISHU_APP_SECRET` | Feishu App Secret (used for app / Stream / Cloud Doc integrations) | Optional |
 | `FEISHU_FOLDER_TOKEN` | Feishu Cloud Drive Folder Token | Optional |
 
 > Feishu Cloud Document setup steps:
@@ -458,6 +460,7 @@ crontab -e
 1. Add "Custom Bot" in Feishu group chat
 2. Copy Webhook URL
 3. Set `FEISHU_WEBHOOK_URL`
+4. If the custom bot enables signature verification, set `FEISHU_WEBHOOK_SIGNING_SECRET`; when unset, no signature will be added.
 
 ### Telegram
 
