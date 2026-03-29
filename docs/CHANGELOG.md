@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 新功能
+
+- 🧾 **mian函数增加 --image-path -txt-path 字段** — 使用`python main.py --txt-path test.txt`,`python main.py --image-path test.jpg` 可直接使用识别图片或文字功能来进行对识别出的股票进行分析，`python main.py --image-path test.jpg --stocks 600519`表示加上手动配置的 
+
+### 文档
+- 📚 **更新 image-extract-prompt.md** — 更新了大模型识别图片提示词，修复仅单一识别名字时，给出的代码错乱问题
+- 📚 **新增 txt-extract-prompt.md** — 新增了大模型识别文本提示词，规范了输出格式，提升了文本中股票代码和名称的提取准确率
 ### 修复
 
 - 🐳 **Docker WebUI 运行时优先复用预构建静态资源** — `prepare_webui_frontend_assets()` 现在会先检查镜像内已有的 `static/index.html` 是否可直接复用；当容器运行时不包含 `apps/dsa-web` 源码目录且未安装 `npm` 时，也不会误报“未找到前端项目，无法自动构建”，从而恢复 Docker 部署后的 WebUI 打开能力。
@@ -59,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [3.10.1] - 2026-03-24
 
 ### 新功能
+
 
 - 🔔 **Web 端分析推送通知开关**（#808）— 首页分析按钮旁新增「推送通知」复选框，默认勾选；取消勾选时本次分析不发送 Telegram/企业微信等推送。API `POST /api/v1/analysis/analyze` 新增 `notify` 字段（`bool`，默认 `true`），不传时行为与修改前一致，Bot 和定时任务不受影响。
 
